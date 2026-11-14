@@ -35,6 +35,16 @@ async function post(url, body) {
   return data;
 }
 
+// デバッグモード。URL に ?debug=1 を付けると入り、?debug=0 か見出しの「デバッグ中」で抜ける。この端末だけに効く
+const debugParam = new URLSearchParams(location.search).get('debug');
+if (debugParam === '1' || debugParam === '0') {
+  store.set('hitokoto.debug', debugParam);
+  const url = new URL(location.href);
+  url.searchParams.delete('debug');
+  history.replaceState(null, '', url);
+}
+const isDebug = () => store.get('hitokoto.debug') === '1';
+
 const roomCode = location.pathname.match(/^\/r\/([\w-]+)$/)?.[1] ?? null;
 const recordCode = location.pathname.match(/^\/r\/([\w-]+)\/review$/)?.[1] ?? null;
 const tokenKey = (code) => `hitokoto.token.${code}`;
@@ -673,11 +683,62 @@ function hintForm(g) {
       send({ t: 'hint', word: ui.hintWord, number: ui.hintNumber, intended: [...ui.targets] });
     },
   },
-  el('div', { class: 'tele-side' }, el('h2', {}, '電報を打つ'), el('p', { class: 'hint-note' }, note)),
+  el('div', { class: 'tele-side' }, el('h2', {}, '電報を打つ'), el('p', { class: 'hint-note' }, note), stuckNode(g)),
   el('div', { class: 'hint-form' },
     field('ヒント（1語）', word),
     el('div', { class: 'field' }, el('span', {}, '数字'), el('div', { class: 'stepper' }, step(-1, '−', '数字を減らす'), number, step(1, '+', '数字を増やす'))),
     el('button', { class: 'btn primary', type: 'submit', disabled: ui.hintNumber > 0 && ui.targets.size === 0 }, '打電する')));
+}
+
+// 「これは難解だな…」。AI が別案を考えるが、答えは感想戦まで封をしておく
+const STUCK_NOTES = {
+  pending: 'AIが別案を考えています。答えは感想戦で',
+  done: 'AIの別案は封をしました。感想戦で開けます',
+  failed: 'AIに届きませんでした。自力でどうぞ',
+};
+
+function stuckNode(g) {
+  if (!g.stuck) return null;
+  if (g.stuck === 'ready') {
+    return el('button', {
+      class: 'stuck-btn',
+      type: 'button',
+      title: 'AIがこっそり別案を考えます。答えは感想戦で見られます',
+      onclick: (e) => { e.currentTarget.disabled = true; send({ t: 'stuck' }); },
+    }, 'これは難解だな…', el('small', {}, 'AIの別案は感想戦で'));
+  }
+  if (isDebug() && g.stuck !== 'pending') {
+    return el('button', {
+      class: 'stuck-btn',
+      type: 'button',
+      onclick: (e) => { e.currentTarget.disabled = true; send({ t: 'stuck', again: true }); },
+    }, 'もう一度考えてもらう', el('small', {}, 'デバッグ: 案は下に出ます'));
+  }
+  const text = isDebug() && g.stuck === 'pending' ? 'AIが考えています。案は下に出ます' : STUCK_NOTES[g.stuck];
+  return el('p', { class: `stuck-note ${g.stuck}`, role: 'status' }, text);
+}
+
+// デバッグ用: 案を全部、ボツの理由と調整用の数字つきで並べる
+function candidateList(list) {
+  return el('ol', { class: 'debug-list' }, list.map((c) => el('li', { class: c.problem ? 'out' : 'in' },
+    el('b', {}, c.hint), ` → ${c.targets.join('、')}`,
+    el('span', { class: 'debug-meta' }, [
+      c.problem ? `✕ ${c.problem}` : '○ 通過',
+      c.reading && `読み ${c.reading}`,
+      c.closest && `近さ ${c.closest.word} ${c.closest.score}`,
+    ].filter(Boolean).join('　')),
+    c.reason && el('small', {}, c.reason))));
+}
+
+function stuckDebug(g) {
+  if (!isDebug() || !g.stuck || g.stuck === 'ready') return null;
+  const r = g.stuckResult;
+  return el('section', { class: 'debug-box' },
+    el('h3', {}, 'デバッグ: AIの案'),
+    !r ? el('p', {}, '考え中…（10〜20秒ほど）')
+      : r.error ? el('p', {}, `失敗: ${r.error}`)
+        : el('p', { class: 'debug-pick' }, r.pick ? `採用「${r.pick.hint}」: ${r.pick.number}（${r.pick.targets.join('、')}）` : '採用なし（全部ボツ）'),
+    r?.candidates.length > 0 && candidateList(r.candidates));
 }
 
 function pickBar(g) {
@@ -768,9 +829,31 @@ function showTip(anchor, text) {
   addEventListener('scroll', hideTip, { once: true, capture: true });
 }
 
+const nameOf = (seat) => (seat === state.you.seat ? state.you.name : state.partner.name ?? '相方');
+const who = (seat) => el('span', { class: `who who-${seat}` }, nameOf(seat));
+
+// 「これは難解だな…」で AI が考えた別案。そのとき実際に打った電報と並べる
+function altsNode(r) {
+  if (!r.alts?.length) return null;
+  const empty = { pending: 'AIはまだ考えています…', failed: 'AIに届きませんでした', done: 'AIもお手上げでした' };
+  return el('section', { class: 'alts' },
+    el('h3', {}, 'あのとき実は、こんなヒントもあった'),
+    el('ul', {}, r.alts.map((a) => el('li', { class: 'alt' },
+      el('div', { class: 'alt-head' }, `第${a.no}報`, who(a.seat), 'が「これは難解だな…」'),
+      a.pick
+        ? el('div', { class: 'alt-hint' }, el('b', {}, `${a.pick.hint}: ${a.pick.number}`), el('span', {}, `狙い ${a.pick.targets.join('、')}`))
+        : el('div', { class: 'alt-hint none' }, empty[a.status]),
+      a.pick?.reason && el('p', { class: 'alt-reason' }, a.pick.reason),
+      el('p', { class: 'alt-actual' }, a.actual
+        ? `実際の電報は「${a.actual.hint}」: ${a.actual.number}（狙い ${a.actual.intended.join('、') || 'なし'}）`
+        : 'この電報は相方が打ちました'),
+      isDebug() && (a.error ? el('p', { class: 'alt-actual' }, `失敗: ${a.error}`) : a.candidates.length > 0 && candidateList(a.candidates)),
+      !isDebug() && a.rejected.length > 0 && el('details', { class: 'alt-rejected' },
+        el('summary', {}, `ボツ案 ${a.rejected.length}件`),
+        el('ul', {}, a.rejected.map((c) => el('li', {}, el('b', {}, c.hint), c.problem))))))));
+}
+
 function reviewTable(r) {
-  const nameOf = (seat) => (seat === state.you.seat ? state.you.name : state.partner.name ?? '相方');
-  const who = (seat) => el('span', { class: `who who-${seat}` }, nameOf(seat));
   const picksText = (t) => t.picks.map((p) => el('span', { class: p.result === 'green' ? 'tag-green' : 'tag-bad' },
     `${p.word}${p.result === 'green' ? '' : p.result === 'assassin' ? '（黒幕）' : '（不正解）'} `));
   const aiCell = (i, value) => el('td', { class: `ai${i === 0 ? ' ai-start' : ''}`, 'data-label': AI_HELP[i][0] }, value);
@@ -829,6 +912,7 @@ function reviewNode(g) {
       el('div', { class: 'award' }, el('h3', {}, 'AI超え'), el('div', { class: 'big' }, `${r.beatCount}回`)),
       r.lowestHit && el('div', { class: 'award' }, el('h3', {}, '通じる度が一番低かったのに当たった'), el('div', { class: 'big' }, `${r.lowestHit.hint}（${r.lowestHit.tsujido}%）`)),
       r.biggestGap && el('div', { class: 'award' }, el('h3', {}, 'AIがなぜか推した単語'), el('div', { class: 'big' }, `「${r.biggestGap.hint}」で ${r.biggestGap.word}`))),
+    altsNode(r),
     el('details', { class: 'ai-help' }, el('summary', {}, 'AIの項目の見方'),
       el('dl', {}, AI_HELP.flatMap(([label, text]) => [el('dt', {}, label), el('dd', {}, text)]))),
     el('div', { class: 'review-wrap' }, reviewTable(r)),
@@ -874,10 +958,16 @@ function render() {
       el('span', { class: 'state' }, statusText(g)),
       state.record && recordNav(),
       solo && el('span', { class: 'meta' }, `動作確認中・${state.you.name}の席`),
+      isDebug() && el('button', {
+        class: 'debug-badge',
+        type: 'button',
+        title: '押すとデバッグモードを抜けます',
+        onclick: () => { store.set('hitokoto.debug', '0'); render(); },
+      }, 'デバッグ中'),
       solo && (over || g.canGive || g.canPick) && seatButton('small'),
       !solo && !state.partner.online && el('span', { class: 'meta off' }, '相方は接続していません')),
     ledger: ledgerNode(g),
-    actions: el('div', { class: 'actions', 'data-slot': 'actions' }, tabs, el('div', { class: 'actions-body' }, notices, action)),
+    actions: el('div', { class: 'actions', 'data-slot': 'actions' }, tabs, el('div', { class: 'actions-body' }, notices, action, stuckDebug(g))),
     panel: el('aside', { class: 'panel', 'data-slot': 'panel' }, historyBox(g)),
     review: over ? reviewNode(g) : null,
   };

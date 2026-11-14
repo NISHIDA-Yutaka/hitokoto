@@ -101,7 +101,8 @@ export const canPick = (g, seat, idx) => {
   return Boolean(c) && !c.covered && !c.marks.some((m) => m.pickedBy === seat);
 };
 
-const fold = (s) => s.normalize('NFKC').toLowerCase()
+// 表記ゆれをそろえる（全角半角、大文字小文字、カタカナ→ひらがな）
+export const fold = (s) => s.normalize('NFKC').toLowerCase()
   .replace(/[ァ-ヶ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60));
 
 export function hintProblem(g, word) {

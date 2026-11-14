@@ -799,6 +799,66 @@ body.playing { background-image: url("/blinds.svg"); background-size: cover; bac
 .review-end .seg { flex: 0 1 320px; margin: 0; }
 .review .note { display: flex; flex-wrap: wrap; gap: 0 18px; }
 
+/* これは難解だな…: 電報用紙の隅に添える、控えめな頼みの綱 */
+.tele-side { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.stuck-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: 8px;
+  padding: 5px 12px 6px;
+  border: 1.5px dashed var(--ink);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--serif);
+  font-weight: 800;
+  font-size: 15px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color .15s, transform .09s;
+}
+.stuck-btn small { font-family: var(--sans); font-weight: 400; font-size: 12px; }
+.stuck-btn:hover:not(:disabled) { background: rgba(27, 23, 17, .08); }
+.stuck-btn:active:not(:disabled) { transform: translateY(1px) scale(.98); }
+.stuck-btn:disabled { opacity: .5; cursor: default; }
+.stuck-note { margin-top: 8px; padding-left: 10px; border-left: 3px solid var(--ink); font-size: 13px; line-height: 1.45; }
+.stuck-note.pending::after { content: '…'; display: inline-block; animation: blink 1.2s steps(2) infinite; }
+.stuck-note.failed { border-left-color: var(--shu-deep); }
+
+/* 感想戦: AI の別案。封筒から出した手紙のように、紙の上に一段落とす */
+.alts { margin: 4px 0 22px; }
+.alts h3 { font-family: var(--serif); font-weight: 800; font-size: 19px; }
+.alts > ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 3px; margin-top: 8px; }
+.alt { padding: 12px 16px 14px; background: var(--plate); color: var(--text); border-top: 3px solid var(--lamp); }
+.alt-head { font-size: 13px; color: var(--muted); }
+.alt-head .who { margin: 0 4px 0 6px; }
+.alt-hint { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-top: 6px; }
+.alt-hint b { font-family: var(--serif); font-weight: 800; font-size: 26px; line-height: 1.25; color: var(--lamp); overflow-wrap: anywhere; }
+.alt-hint span { font-size: 14px; }
+.alt-hint.none { font-family: var(--serif); font-weight: 800; font-size: 18px; color: var(--muted); }
+.alt-reason { margin-top: 4px; font-size: 14px; line-height: 1.5; }
+.alt-actual { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--plate-2); font-size: 13px; color: var(--muted); }
+.alt-rejected { margin-top: 6px; font-size: 13px; color: var(--muted); }
+.alt-rejected summary { cursor: pointer; }
+.alt-rejected li { margin-top: 3px; }
+.alt-rejected b { margin-right: 8px; color: var(--text); font-weight: 700; }
+
+/* デバッグモード。遊ぶ人の目に入る前提ではないので、飾らず読みやすさだけ */
+.debug-badge { padding: 2px 10px; border: 1px dashed var(--lamp); border-radius: 4px; background: transparent; color: var(--lamp); font-size: 13px; cursor: pointer; }
+.debug-box { grid-column: 1 / -1; margin-top: 10px; padding: 10px 14px; border: 1px dashed var(--lamp); background: var(--coal); color: var(--text); font-size: 13px; line-height: 1.5; }
+.debug-box h3 { font-size: 13px; color: var(--lamp); }
+.debug-pick { margin-top: 2px; font-size: 15px; font-weight: 700; }
+.debug-list { margin-top: 6px; padding-left: 1.6em; list-style: decimal; font-size: 13px; }
+.alt .debug-list { margin-top: 8px; }
+.debug-list li { margin-top: 4px; }
+.debug-list li.out { color: var(--muted); }
+.debug-list b { font-weight: 700; color: var(--text); }
+.debug-list li.in b { color: var(--lamp); }
+.debug-meta { display: block; font-size: 12px; }
+.debug-list small { display: block; font-size: 12px; color: var(--muted); }
+
 @keyframes cover-in { from { opacity: 0; transform: scale(1.04); } to { opacity: 1; transform: none; } }
 @keyframes title-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 @keyframes sheet-in { from { opacity: 0; transform: translateY(18px) rotate(.6deg); } to { opacity: 1; transform: none; } }
@@ -827,6 +887,7 @@ body.playing { background-image: url("/blinds.svg"); background-size: cover; bac
 @keyframes slide-in { from { opacity: 0; transform: translateY(-12px); } to { opacity: 1; transform: none; } }
 @keyframes type { from { opacity: 0; transform: scale(1.5); } to { opacity: 1; transform: none; } }
 @keyframes flame { 0% { transform: scale(.4); opacity: 0; } 25% { transform: scale(1.2); opacity: 1; } 100% { transform: scale(.2); opacity: 0; } }
+@keyframes blink { to { opacity: 0; } }
 @keyframes slip-in { from { opacity: 0; transform: translateY(26px) rotate(1.5deg); } to { opacity: 1; transform: none; } }
 @keyframes slip-out { to { opacity: 0; transform: translateY(16px); } }
 @keyframes needle { from { transform: rotate(-90deg); } to { transform: rotate(var(--a)); } }

@@ -64,8 +64,25 @@ export function buildReview(g) {
     if (diff > 0 && (!gap || diff > gap.diff)) gap = { diff, hint: t.hint, word: word(t.ai.decoy) };
   }
 
+  // 「これは難解だな…」で AI が考えた別案。そのとき実際に打った電報と並べる
+  const alts = (g.aiHints ?? []).map((h) => {
+    const r = h.result ?? {};
+    const actual = g.turns.find((t) => t.no === h.turnNo && t.giver === h.seat && t.hint !== '');
+    return {
+      no: h.turnNo,
+      seat: h.seat,
+      status: h.status,
+      pick: h.status === 'done' ? r.pick ?? null : null,
+      rejected: h.status === 'done' ? (r.candidates ?? []).filter((c) => c.problem).map((c) => ({ hint: c.hint, problem: c.problem })) : [],
+      candidates: h.status === 'done' ? r.candidates ?? [] : [],
+      error: h.status === 'failed' ? r.error ?? null : null,
+      actual: actual ? { hint: actual.hint, number: actual.number, intended: actual.intended.map(word) } : null,
+    };
+  });
+
   return {
     turns,
+    alts,
     beatCount: turns.reduce((n, t) => n + t.beat.length, 0),
     lowestHit: lowest ? { hint: lowest.hint, tsujido: Math.round(lowest.ai.tsujido * 100) } : null,
     biggestGap: gap && { hint: gap.hint, word: gap.word },

@@ -99,6 +99,7 @@ async function loadGame(c, row) {
   const { rows: turns } = await c.query('select * from turns where game_id = $1 order by turn_no', [row.id]);
   const { rows: picks } = await c.query(
     'select p.* from picks p join turns t on t.id = p.turn_id where t.game_id = $1 order by t.turn_no, p.seq', [row.id]);
+  const { rows: aiHints } = await c.query('select * from ai_hints where game_id = $1 order by id', [row.id]);
 
   const game = {
     id: row.id,
@@ -113,6 +114,7 @@ async function loadGame(c, row) {
       id: t.id, no: t.turn_no, giver: t.giver, hint: t.hint, number: t.number,
       intended: t.intended, picks: [], end: t.end_reason, ai: t.ai,
     })),
+    aiHints: aiHints.map((h) => ({ id: h.id, turnNo: h.turn_no, seat: h.seat, status: h.status, result: h.result })),
   };
   const byId = new Map(game.turns.map((t) => [t.id, t]));
   for (const p of picks) {
@@ -170,6 +172,26 @@ export async function withGame(roomId, fn) {
 
 export async function saveAi(turnId, ai) {
   await pool.query('update turns set ai = $2 where id = $1', [turnId, ai]);
+}
+
+// 1つの電報につき1回だけ頼める。もう頼んであれば null
+export async function addAiHint(gameId, turnNo, seat) {
+  const { rows } = await pool.query(
+    'insert into ai_hints (game_id, turn_no, seat) values ($1, $2, $3) on conflict do nothing returning id',
+    [gameId, turnNo, seat],
+  );
+  return rows[0]?.id ?? null;
+}
+
+// デバッグの「もう一度」。考え中のものは頼み直せない
+export async function retryAiHint(id) {
+  const { rows } = await pool.query(
+    "update ai_hints set status = 'pending', result = null, created_at = now() where id = $1 and status <> 'pending' returning id", [id]);
+  return rows[0]?.id ?? null;
+}
+
+export async function finishAiHint(id, status, result) {
+  await pool.query('update ai_hints set status = $2, result = $3 where id = $1', [id, status, result]);
 }
 
 export async function rematch(roomId, wordList) {

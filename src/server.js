@@ -5,13 +5,15 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import * as db from './db.js';
-import { GameError, candidateCells, giveHint, normalizeSettings, pick, stopTurn, turnKey } from './game.js';
+import { GameError, canPick, candidateCells, giveHint, hintProblem, nextGivers, normalizeSettings, other, pick, stopTurn, turnKey } from './game.js';
 import { askJev, computeAi } from './jev.js';
+import { suggestHint } from './sarashina.js';
 import { viewFor } from './view.js';
 
 const PORT = Number(process.env.PORT ?? 3071);
 const HOST = process.env.HOST ?? '127.0.0.1';
 const API_KEY = process.env.TYPESAFE_API_KEY ?? '';
+const SARASHINA_KEY = process.env.SARASHINA_API_KEY ?? '';
 const LIMITS = {
   roomsPerDay: Number(process.env.MAX_ROOMS ?? 300),
   roomsPerIpHour: Number(process.env.MAX_ROOMS_PER_IP ?? 10),
@@ -19,6 +21,8 @@ const LIMITS = {
   socketsPerIp: 20,
   msgPerSecond: Number(process.env.MSG_RATE ?? 10),
   jevPerDay: Number(process.env.MAX_JEV ?? 3000),
+  // 「これは難解だな…」1回で、文章の生成2回と埋め込み十数回を使う
+  stuckPerDay: Number(process.env.MAX_STUCK ?? 200),
 };
 
 const TYPES = { '.png': 'image/png', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
@@ -39,15 +43,20 @@ function allowRoomCreate(ip) {
   return true;
 }
 
-let jevDay = '';
-let jevCount = 0;
-function allowJev() {
-  const today = new Date().toISOString().slice(0, 10);
-  if (today !== jevDay) { jevDay = today; jevCount = 0; }
-  if (jevCount >= LIMITS.jevPerDay) return false;
-  jevCount += 1;
-  return true;
+// 1日あたりの回数。プロセスのメモリで数える
+function dailyLimit(limit) {
+  let day = '';
+  let count = 0;
+  return () => {
+    const today = new Date().toISOString().slice(0, 10);
+    if (today !== day) { day = today; count = 0; }
+    if (count >= limit) return false;
+    count += 1;
+    return true;
+  };
 }
+const allowJev = dailyLimit(LIMITS.jevPerDay);
+const allowStuck = dailyLimit(LIMITS.stuckPerDay);
 
 const cleanName = (value) => {
   const name = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
@@ -150,8 +159,9 @@ async function broadcast(roomId) {
   const state = await db.loadRoom(roomId);
   if (!state) return;
   const online = onlineSeats(roomId);
+  const features = { stuck: Boolean(SARASHINA_KEY) };
   for (const ws of conns) {
-    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ t: 'state', state: viewFor(state, ws.seat, online, candidates.get(roomId)) }));
+    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ t: 'state', state: viewFor(state, ws.seat, online, candidates.get(roomId), features) }));
   }
 }
 
@@ -173,6 +183,26 @@ async function queryJev(roomId, game, turn) {
     // 失敗してもゲームは止めず、その手番はツッコミなしで進める
     console.error('jev', e.message);
   }
+}
+
+// 出す側から見た盤面。相方がもう選べない札は入れない
+function stuckBoard(game, seat) {
+  const open = game.cells.filter((c, i) => canPick(game, other(seat), i));
+  const words = (kind) => open.filter((c) => c.key[seat] === kind).map((c) => c.word);
+  return { targets: words('green'), assassins: words('assassin'), others: words('bystander') };
+}
+
+async function askStuck(roomId, game, seat, id) {
+  try {
+    const board = stuckBoard(game, seat);
+    const res = await suggestHint({ apiKey: SARASHINA_KEY, board, problemOf: (h) => hintProblem(game, h) });
+    await db.finishAiHint(id, 'done', { ...res, board });
+  } catch (e) {
+    // 失敗してもゲームは止めない。感想戦で「届かなかった」と出す
+    console.error('sarashina', e.message);
+    await db.finishAiHint(id, 'failed', { error: e.message }).catch((err) => console.error(err));
+  }
+  await broadcast(roomId).catch((e) => console.error(e));
 }
 
 async function handleMessage(ws, msg) {
@@ -197,6 +227,21 @@ async function handleMessage(ws, msg) {
     case 'stop':
       await db.withGame(roomId, (g) => stopTurn(g, seat));
       break;
+    case 'stuck': {
+      if (!SARASHINA_KEY) throw new GameError('AIのヒントは使えません');
+      const state = await db.loadRoom(roomId);
+      const game = state?.game;
+      if (!game || !nextGivers(game).includes(seat)) throw new GameError('今は電報を打つ番ではありません');
+      // 1つの電報につき1回。デバッグモードの「もう一度」（again）だけ、答えが出たあとに頼み直せる
+      const asked = game.aiHints.find((h) => h.seat === seat && h.turnNo === game.turns.length + 1);
+      if (asked && !(msg.again === true && asked.status !== 'pending')) throw new GameError('この電報では、もうAIに頼んであります');
+      if (!allowStuck()) throw new GameError('今日はAIが店じまいしました。また明日どうぞ');
+      const id = asked ? await db.retryAiHint(asked.id) : await db.addAiHint(game.id, game.turns.length + 1, seat);
+      if (!id) throw new GameError('この電報では、もうAIに頼んであります');
+      await broadcast(roomId);
+      askStuck(roomId, game, seat, id);
+      return;
+    }
     case 'rematch':
       await db.rematch(roomId, msg.wordList);
       break;
@@ -290,4 +335,4 @@ const sweep = () => {
 setInterval(sweep, 3600_000).unref();
 sweep();
 
-server.listen(PORT, HOST, () => console.log(`hitokoto: http://${HOST}:${PORT} (AI ${API_KEY ? 'on' : 'off'})`));
+server.listen(PORT, HOST, () => console.log(`hitokoto: http://${HOST}:${PORT} (Jev ${API_KEY ? 'on' : 'off'}, Sarashina ${SARASHINA_KEY ? 'on' : 'off'})`));

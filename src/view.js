@@ -2,7 +2,8 @@
 import { canPick, currentTurn, isGuesser, nextGivers, other, remaining, score, turnKey } from './game.js';
 import { buildReview, tsukkomi } from './review.js';
 
-export function viewFor({ room, players, game }, seat, online = {}, candidates = {}) {
+// features.stuck: 「これは難解だな…」が使えるか（Sarashina の鍵があるか）
+export function viewFor({ room, players, game }, seat, online = {}, candidates = {}, features = {}) {
   const you = { seat, name: players[seat]?.name ?? '' };
   const partner = { name: players[other(seat)]?.name ?? null, online: Boolean(online[other(seat)]) };
   const base = { code: room.code, you, partner, settings: room.settings };
@@ -14,6 +15,14 @@ export function viewFor({ room, players, game }, seat, online = {}, candidates =
   // 選んだ語と結果は盤面に出ている内容なので、ゲーム中も2人に見せてよい
   const pickList = (t) => t.picks.map((p) => ({ word: game.cells[p.cell].word, result: p.result }));
   const pickable = isGuesser(game, seat);
+  const canGive = nextGivers(game).includes(seat);
+  // 頼んだ本人にだけ、今の電報で頼んだかどうかを見せる。AI の答えはゲームが終わるまで出さない
+  const asked = (game.aiHints ?? []).find((h) => h.seat === seat && h.turnNo === game.turns.length + 1);
+  const stuck = canGive && (asked || features.stuck) ? asked?.status ?? 'ready' : null;
+  // 頼んだ本人の面から作った答えなので、本人には電報を打つ前でも渡せる。画面に出すのはデバッグモードのときだけ
+  const stuckResult = canGive && asked && asked.status !== 'pending'
+    ? { pick: asked.result?.pick ?? null, candidates: asked.result?.candidates ?? [], error: asked.result?.error ?? null }
+    : null;
   // 候補は推理する側の印で、秘密ではない。今の手番のものだけ、2人に同じものを見せる
   const marked = (s) => {
     const m = candidates[s];
@@ -53,7 +62,9 @@ export function viewFor({ room, players, game }, seat, online = {}, candidates =
       suddenPicks: game.turns.filter((t) => t.hint === '').flatMap(pickList),
       current: turn && turn.hint !== '' ? { mine: turn.giver === seat, hint: turn.hint, number: turn.number } : null,
       candidates: { mine: marked(seat), partner: marked(other(seat)) },
-      canGive: nextGivers(game).includes(seat),
+      canGive,
+      stuck,
+      stuckResult,
       canPick: pickable,
       canStop: game.phase === 'playing' && pickable && turn.picks.some((p) => p.result === 'green'),
       myGreensDone: remaining(game, seat) === 0,
